@@ -3,7 +3,7 @@
 **Michaelis-Menten, dose-response and reversible-inhibition fitting in Python, with t-based confidence intervals, replicate-aware batch processing and model comparison.**
 
 [![tests](https://github.com/Oluwaseun-O-Ajayi/enzymatic-kinetics-analyzer/actions/workflows/tests.yml/badge.svg)](https://github.com/Oluwaseun-O-Ajayi/enzymatic-kinetics-analyzer/actions/workflows/tests.yml)
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.21652522.svg)](https://doi.org/10.5281/zenodo.21652522)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.21652521.svg)](https://doi.org/10.5281/zenodo.21652521)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 The package fits the standard models of steady-state enzyme kinetics and inhibitor potency to tabular data and reports every parameter with its standard error and confidence interval. Replicates are kept as separate points, so they enter the fit and the degrees of freedom; spreadsheet layouts common in the laboratory are converted to long format by two readers; and results for many enzymes, conditions or compounds are collected in one table.
