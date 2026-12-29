@@ -9,19 +9,19 @@ Output: examples/case_study_results/case2_model_comparison.csv
 """
 
 import pandas as pd
-from _case_study_common import DATA, RESULTS, TRUE_INHIBITION
+from _case_study_common import DATA, TRUE_INHIBITION, save
 from enzyme_kinetics import compare_inhibition_models, fit_inhibition
 
 data = pd.read_csv(DATA / "example_inhibition.csv")
 s, i, v = data["substrate"], data["inhibitor"], data["velocity"]
 
 comparison = compare_inhibition_models(s, i, v)
-comparison.to_csv(RESULTS / "case2_model_comparison.csv", index=False)
+save(comparison, "case2_model_comparison.csv")
 print(comparison[["model", "aicc", "delta_aicc", "akaike_weight"]].to_string(index=False))
 
 best = comparison.iloc[0]["model"]
 fit = fit_inhibition(s, i, v, model=best).table()
 fit["true"] = fit["parameter"].map(TRUE_INHIBITION)
-fit.to_csv(RESULTS / "case2_competitive_fit.csv", index=False)
+save(fit, "case2_competitive_fit.csv")
 print(f"\nSelected model: {best} (true mechanism: {TRUE_INHIBITION['mechanism']})")
 print(fit.round(3).to_string(index=False))

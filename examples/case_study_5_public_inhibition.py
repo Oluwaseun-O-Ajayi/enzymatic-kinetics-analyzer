@@ -10,7 +10,7 @@ Output: examples/case_study_results/case5_public_inhibition.csv
 import sys
 
 import pandas as pd
-from _case_study_common import RESULTS, ROOT
+from _case_study_common import ROOT, save
 from enzyme_kinetics import compare_inhibition_models, fit_inhibition
 
 path = ROOT / "data" / "public" / "vmkmki.csv"
@@ -25,7 +25,7 @@ print(f"{len(data)} measurements, {data['S'].nunique()} substrate and "
 ranking = compare_inhibition_models(s, i, v)
 if ranking.attrs.get("excluded_rows"):
     print(ranking.attrs["excluded_rows"])
-ranking.to_csv(RESULTS / "case5_public_inhibition.csv", index=False)
+save(ranking, "case5_public_inhibition.csv")
 print(ranking[["model", "Vmax", "Km", "Ki", "aicc", "delta_aicc", "akaike_weight"]]
       .round(3).to_string(index=False))
 

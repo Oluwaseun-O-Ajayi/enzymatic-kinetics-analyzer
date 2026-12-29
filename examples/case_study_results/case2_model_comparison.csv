@@ -1,5 +1,5 @@
 model,Vmax,Km,Ki,rss,aicc,alpha,delta_aicc,akaike_weight,note
-competitive,12.002678187918253,4.037422877277228,2.5949941407629153,2.9856415653667048,-254.5236251588523,,0.0,0.8244787323303925,
-mixed,12.011703860379559,4.049242725904405,2.611895359431937,3.0162699836283418,-251.42964290250436,999.9999999999994,3.0939822563479424,0.17552126766960757,"alpha reached its fitting bound, so the mixed model has collapsed towards a simpler mechanism; report the simpler model instead; alpha is not determined by these data (standard error is 593% of the value)"
-noncompetitive,13.475897130421329,7.178266763871167,17.547586600891773,33.94876428664139,-60.04060101616055,,194.48302414269176,4.83868502834617e-43,no inhibitor concentration exceeds the fitted Ki
-uncompetitive,13.602836514202291,8.292711331870015,15.822521237537178,55.50882911623141,-20.705430138549747,,233.81819502030254,1.390604160570925e-51,no inhibitor concentration exceeds the fitted Ki
+competitive,12.0027,4.03742,2.59499,2.98564,-254.524,,0.0,0.824479,
+mixed,12.0117,4.04924,2.6119,3.01627,-251.43,1000.0,3.09398,0.175521,"alpha reached its fitting bound, so the mixed model has collapsed towards a simpler mechanism; report the simpler model instead; alpha is not determined by these data (standard error is 593% of the value)"
+noncompetitive,13.4759,7.17827,17.5476,33.9488,-60.0406,,194.483,4.83869e-43,no inhibitor concentration exceeds the fitted Ki
+uncompetitive,13.6028,8.29271,15.8225,55.5088,-20.7054,,233.818,1.3906e-51,no inhibitor concentration exceeds the fitted Ki

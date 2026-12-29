@@ -7,7 +7,7 @@ Output: examples/case_study_results/case1_parameter_recovery.csv
 """
 
 import pandas as pd
-from _case_study_common import DATA, RESULTS, TRUE_MM
+from _case_study_common import DATA, TRUE_MM, save
 from enzyme_kinetics import batch_michaelis_menten
 
 data = pd.read_csv(DATA / "batch_kinetics.csv")
@@ -24,6 +24,6 @@ for _, f in fits.iterrows():
                      "truth_in_ci": bool(f[f"{p}_ci_low"] <= truth <= f[f"{p}_ci_high"])})
 
 table = pd.DataFrame(rows)
-table.to_csv(RESULTS / "case1_parameter_recovery.csv", index=False)
+save(table, "case1_parameter_recovery.csv")
 print(table.to_string(index=False))
 print(f"\nTrue value inside the 95% CI: {int(table['truth_in_ci'].sum())} of {len(table)}")

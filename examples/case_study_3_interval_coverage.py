@@ -9,7 +9,7 @@ Output: examples/case_study_results/case3_interval_coverage.csv
 
 import numpy as np
 import pandas as pd
-from _case_study_common import RESULTS
+from _case_study_common import save
 from enzyme_kinetics import fit_michaelis_menten, michaelis_menten
 
 VMAX, KM, N_SIM = 1.0, 5.0, 1000
@@ -28,5 +28,5 @@ for n_points, s in designs.items():
                  "coverage_t": t_hits / N_SIM, "coverage_normal": z_hits / N_SIM, "nominal": 0.95})
 
 table = pd.DataFrame(rows)
-table.to_csv(RESULTS / "case3_interval_coverage.csv", index=False)
+save(table, "case3_interval_coverage.csv")
 print(table.to_string(index=False))

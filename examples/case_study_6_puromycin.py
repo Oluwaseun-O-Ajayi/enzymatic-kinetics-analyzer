@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 from scipy.optimize import least_squares
 
-from _case_study_common import RESULTS, ROOT
+from _case_study_common import ROOT, save
 from enzyme_kinetics import batch_michaelis_menten
 
 path = ROOT / "data" / "public" / "puromycin.csv"
@@ -36,7 +36,7 @@ for state, group in data.groupby("state"):
 table = fits.merge(pd.DataFrame(checks), on="state")
 table["Vmax_rel_diff"] = abs(table["Vmax"] - table["Vmax_independent"]) / table["Vmax"]
 table["Km_rel_diff"] = abs(table["Km"] - table["Km_independent"]) / table["Km"]
-table.to_csv(RESULTS / "case6_puromycin.csv", index=False)
+save(table, "case6_puromycin.csv")
 
 print(table[["state", "n", "Vmax", "Vmax_ci_low", "Vmax_ci_high",
              "Km", "Km_ci_low", "Km_ci_high", "r_squared"]].round(4).to_string(index=False))

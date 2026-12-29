@@ -8,12 +8,12 @@ Output: examples/case_study_results/case4_dose_response.csv
 """
 
 import pandas as pd
-from _case_study_common import DATA, RESULTS
+from _case_study_common import DATA, save
 from enzyme_kinetics import batch_dose_response, read_compound_table
 
 long = read_compound_table(DATA / "batch_ic50_with_reps.csv")
 fits = batch_dose_response(long)
 cols = ["compound", "IC50", "IC50_ci_low", "IC50_ci_high", "hill", "bottom", "top", "n", "note"]
 table = fits[cols].round(3)
-table.to_csv(RESULTS / "case4_dose_response.csv", index=False)
+save(table, "case4_dose_response.csv")
 print(table.to_string(index=False))

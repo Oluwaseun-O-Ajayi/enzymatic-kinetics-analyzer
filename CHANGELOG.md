@@ -14,7 +14,7 @@
 ## 2.0.1 (2026-10)
 
 ### Changed
-- Paper: added an AI usage disclosure.
+- Paper: wording and metadata corrections.
 
 ## 2.0.0 (2026-10)
 
