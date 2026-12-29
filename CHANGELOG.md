@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.1.0 (2026-12)
+
+### Added
+- Pure noncompetitive inhibition (`noncompetitive`) as a three-parameter model of its own, and in the default set compared by `compare_inhibition_models`. Previously it could only be reached as the alpha = 1 case of the mixed model, so a noncompetitive mechanism was never offered as a candidate.
+- Warnings for inhibition fits (`inhibition_warnings`, and the `notes` field of every `FitResult`): a parameter driven to its fitting bound, a parameter whose standard error is more than half its value or whose interval reaches zero, fewer than three nonzero inhibitor concentrations, and a fitted Km or Ki above every tested concentration. `compare_inhibition_models` returns them in a `note` column.
+- Case study 5, the choice of a mechanism from published inhibition measurements, and case study 6, Michaelis-Menten parameters from the Puromycin dataset checked against an independent fit.
+- `examples/fetch_public_data.py`, which downloads the two public datasets used by those case studies. They are fetched rather than bundled because they belong to GPL-licensed R packages.
+
+### Changed
+- `fit_inhibition` and `compare_inhibition_models` exclude rows with zero substrate by default (`drop_zero_substrate=False` keeps them). Every model predicts exactly zero there, so such rows add no information about the parameters while still counting towards the degrees of freedom, which makes the residual variance, the confidence intervals and AICc too small.
+
 ## 2.0.1 (2026-10)
 
 ### Changed

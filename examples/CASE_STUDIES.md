@@ -1,17 +1,23 @@
 # Case studies
 
-Four worked examples that check the package against known answers. Each runs on
-data bundled with the repository or on simulations with a fixed seed, writes its
-results to `examples/case_study_results/`, and can be reproduced with one command:
+Six worked examples that check the package against known answers and against
+published measurements. Each runs on data bundled with the repository, on
+simulations with a fixed seed, or on a public dataset that
+`examples/fetch_public_data.py` downloads, writes its results to
+`examples/case_study_results/`, and can be reproduced with one command:
 
 ```bash
 python examples/case_study_1_parameter_recovery.py
 python examples/case_study_2_inhibition_mechanism.py
 python examples/case_study_3_interval_coverage.py
 python examples/case_study_4_dose_response_warnings.py
+
+python examples/fetch_public_data.py          # needed by cases 5 and 6
+python examples/case_study_5_public_inhibition.py
+python examples/case_study_6_puromycin.py
 ```
 
-The numbers below were produced with version 2.0.1. The simulated data sets and
+The numbers below were produced with version 2.1.0. The simulated data sets and
 their true parameters are defined in `examples/make_example_data.py`.
 
 | Case | Application | Input |
@@ -20,6 +26,8 @@ their true parameters are defined in `examples/make_example_data.py`.
 | 2 | Identifying an inhibition mechanism | `data/example_inhibition.csv` (simulated competitive inhibition) |
 | 3 | Checking interval coverage at small sample sizes | 2,000 simulated experiments |
 | 4 | Recognizing dose-response fits that need a second look | `data/batch_ic50_with_reps.csv` (3 compounds, triplicates) |
+| 5 | Choosing a mechanism from published measurements | `data/public/vmkmki.csv` (R `nlstools`, 72 rates) |
+| 6 | Parameters from published measurements, checked independently | `data/public/puromycin.csv` (R `datasets`, 23 rates) |
 
 ## Case 1: Recovering known Michaelis-Menten parameters
 
@@ -42,14 +50,17 @@ than hiding it, is how users learn what an interval promises.
 does model comparison choose the mechanism that generated the data?
 
 **Result.** The competitive model has the lowest AICc and an Akaike weight of
-0.82. The mixed model follows (delta AICc 3.1, weight 0.18) and the uncompetitive
-model is ruled out (delta AICc 234). The competitive fit returns Vmax 12.00, Km
+0.82. The mixed model follows (delta AICc 3.1, weight 0.18), while the
+noncompetitive (delta AICc 194) and uncompetitive (delta AICc 234) models are
+ruled out. The competitive fit returns Vmax 12.00, Km
 4.04 and Ki 2.59 (95% interval 2.40 to 2.79), against true values of 12, 4 and 2.5.
 
 **What it shows.** The mixed model contains the competitive model as a limiting
 case, so it fits almost as well. AICc penalizes its extra parameter, and the
 weights express how strongly the data prefer one mechanism over another instead
-of declaring a single winner.
+of declaring a single winner. The mixed fit also carries a warning that alpha
+reached its fitting bound, which is the signal to report the competitive fit
+rather than the mixed one.
 
 ## Case 3: Interval coverage at small sample sizes
 
@@ -86,3 +97,58 @@ can be reported as they stand?
 each has a design problem that the interval alone does not reveal. The warnings
 point to the specific fix: more concentrations around the IC50, finer spacing, or
 a fixed plateau.
+
+## Case 5: A mechanism chosen from published inhibition measurements
+
+**Question.** On a dataset measured in another laboratory, which mechanism do the
+data support, and which of the fitted models should not be reported at all?
+
+**Input.** The `vmkmki` dataset of the R `nlstools` package, provided by INRA
+UMR1233: 72 rates at five nonzero substrate concentrations and six inhibitor
+concentrations, in duplicate, plus 12 rows at zero substrate. The source
+documentation does not name the enzyme or the units.
+
+**Result.** The 12 zero-substrate rows are excluded, leaving 60 measurements.
+
+| Model | Vmax | Km | Ki | delta AICc | Weight | Warning |
+|---|---|---|---|---|---|---|
+| uncompetitive | 21.75 | 28.07 | 71.98 | 0.00 | 0.77 | none |
+| mixed | 21.75 | 28.06 | 72011 | 2.39 | 0.23 | alpha at its bound; Ki and alpha undetermined |
+| noncompetitive | 20.59 | 22.78 | 101.4 | 15.99 | 0.00 | no inhibitor concentration exceeds the fitted Ki |
+| competitive | 18.06 | 15.21 | 22.28 | 86.24 | 0.00 | none |
+
+The uncompetitive fit gives Vmax 21.75 (20.74 to 22.76), Km 28.07 (24.40 to 31.74)
+and Ki 71.98 (61.43 to 82.53).
+
+**What it shows.** AICc alone would present the mixed model as a close second, at
+a delta of 2.4 and a weight of 0.23, which is the range usually read as "the data
+do not decide". Its parameters say otherwise: Ki is 72,011 with a standard error
+157 times the value, because alpha has been driven to its lower bound and the
+model has collapsed towards the uncompetitive one. The warnings catch this, and
+the report is the uncompetitive fit. The noncompetitive fit is the control for the
+addition made in version 2.1.0: it is a genuine candidate here and it loses on the
+evidence, rather than being absent from the comparison.
+
+## Case 6: Michaelis-Menten parameters from published measurements
+
+**Question.** On a classic experimental dataset, do the fitted parameters agree
+with an independent fit, and do the intervals separate the two treatments?
+
+**Input.** The `Puromycin` dataset of the R `datasets` package: initial rates for a
+Puromycin-treated and an untreated preparation of the same enzyme, at six substrate
+concentrations (12 and 11 measurements).
+
+**Result.**
+
+| Treatment | n | Vmax (95% CI) | Km (95% CI) | R-squared |
+|---|---|---|---|---|
+| treated | 12 | 212.7 (197.2 to 228.2) | 0.0641 (0.0457 to 0.0826) | 0.961 |
+| untreated | 11 | 160.3 (145.6 to 174.9) | 0.0477 (0.0301 to 0.0653) | 0.936 |
+
+The same model fitted on the log scale with a different optimiser agrees to within
+3 parts in a million, so the agreement is not the same code run twice.
+
+**What it shows.** The treatment raises Vmax, and the intervals for Vmax do not
+overlap. The intervals for Km overlap, so these data do not establish a difference
+in Km, which is the conclusion a reader should draw from the intervals rather than
+from the point estimates of 0.064 and 0.048.

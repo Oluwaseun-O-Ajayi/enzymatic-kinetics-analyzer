@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "enzymatic-kinetics-analyzer"
-version = "2.0.1"
+version = "2.1.0"
 description = "Michaelis-Menten, dose-response and inhibition-model fitting with t-based confidence intervals, replicate-aware batch processing and model comparison"
 readme = "README.md"
 license = { text = "MIT" }
@@ -22,6 +22,7 @@ classifiers = [
 
 [project.optional-dependencies]
 test = ["pytest>=7"]
+realdata = ["pyreadr>=0.5"]
 
 [project.urls]
 Homepage = "https://github.com/Oluwaseun-O-Ajayi/enzymatic-kinetics-analyzer"

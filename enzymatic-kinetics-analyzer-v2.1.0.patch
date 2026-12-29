@@ -1,0 +1,868 @@
+From 0a7098c737bf133ec0c445a21cb9e3e396979c1b Mon Sep 17 00:00:00 2001
+From: "Oluwaseun O. Ajayi" <seunolanikeajayi@gmail.com>
+Date: Tue, 29 Dec 2026 16:47:45 -0500
+Subject: [PATCH] Version 2.1.0: noncompetitive model, fit warnings and
+ public-data case studies
+
+- Add pure noncompetitive inhibition as a model of its own and to the default
+  model comparison.
+- Warn when an inhibition fit is not supported by the data: a parameter at its
+  fitting bound, a standard error above half the value, an interval reaching
+  zero, fewer than three nonzero inhibitor concentrations, or a Km or Ki above
+  every tested concentration.
+- Exclude zero-substrate rows from inhibition fits by default; they carry no
+  information but narrow the intervals.
+- Add case studies 5 and 6 on two public experimental datasets, downloaded by
+  examples/fetch_public_data.py rather than redistributed.
+---
+ .gitignore                                    |   2 +
+ CHANGELOG.md                                  |  11 ++
+ CITATION.cff                                  |   4 +-
+ README.md                                     |  18 ++-
+ data/README.md                                |  13 +++
+ enzyme_kinetics/__init__.py                   |  15 ++-
+ enzyme_kinetics/fitting.py                    | 105 +++++++++++++++---
+ enzyme_kinetics/models.py                     |  10 ++
+ examples/CASE_STUDIES.md                      |  80 +++++++++++--
+ examples/case_study_5_public_inhibition.py    |  39 +++++++
+ examples/case_study_6_puromycin.py            |  55 +++++++++
+ .../case2_competitive_fit.csv                 |   6 +-
+ .../case2_model_comparison.csv                |   9 +-
+ .../case5_public_inhibition.csv               |   5 +
+ .../case_study_results/case6_puromycin.csv    |   3 +
+ examples/fetch_public_data.py                 |  75 +++++++++++++
+ paper/paper.md                                |   6 +-
+ pyproject.toml                                |   3 +-
+ tests/test_kinetics.py                        |  74 +++++++++++-
+ 19 files changed, 487 insertions(+), 46 deletions(-)
+ create mode 100644 examples/case_study_5_public_inhibition.py
+ create mode 100644 examples/case_study_6_puromycin.py
+ create mode 100644 examples/case_study_results/case5_public_inhibition.csv
+ create mode 100644 examples/case_study_results/case6_puromycin.csv
+ create mode 100644 examples/fetch_public_data.py
+
+diff --git a/.gitignore b/.gitignore
+index b8f278f..17bddc6 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -3,3 +3,5 @@ __pycache__/
+ .pytest_cache/
+ results/
+ !paper/figure.png
++data/public/
++build/
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index ac9ed2d..07c5b08 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -1,5 +1,16 @@
+ # Changelog
+ 
++## 2.1.0 (2026-12)
++
++### Added
++- Pure noncompetitive inhibition (`noncompetitive`) as a three-parameter model of its own, and in the default set compared by `compare_inhibition_models`. Previously it could only be reached as the alpha = 1 case of the mixed model, so a noncompetitive mechanism was never offered as a candidate.
++- Warnings for inhibition fits (`inhibition_warnings`, and the `notes` field of every `FitResult`): a parameter driven to its fitting bound, a parameter whose standard error is more than half its value or whose interval reaches zero, fewer than three nonzero inhibitor concentrations, and a fitted Km or Ki above every tested concentration. `compare_inhibition_models` returns them in a `note` column.
++- Case study 5, the choice of a mechanism from published inhibition measurements, and case study 6, Michaelis-Menten parameters from the Puromycin dataset checked against an independent fit.
++- `examples/fetch_public_data.py`, which downloads the two public datasets used by those case studies. They are fetched rather than bundled because they belong to GPL-licensed R packages.
++
++### Changed
++- `fit_inhibition` and `compare_inhibition_models` exclude rows with zero substrate by default (`drop_zero_substrate=False` keeps them). Every model predicts exactly zero there, so such rows add no information about the parameters while still counting towards the degrees of freedom, which makes the residual variance, the confidence intervals and AICc too small.
++
+ ## 2.0.1 (2026-10)
+ 
+ ### Changed
+diff --git a/CITATION.cff b/CITATION.cff
+index 91d1651..08e8f5c 100644
+--- a/CITATION.cff
++++ b/CITATION.cff
+@@ -10,9 +10,9 @@ authors:
+     affiliation: "University of Georgia"
+     orcid: "https://orcid.org/0000-0003-0040-7217"
+ 
+-version: "2.0.1"
++version: "2.1.0"
+ doi: "10.5281/zenodo.21652521"
+-date-released: "2026-10-21"
++date-released: "2026-12-29"
+ 
+ url: "https://github.com/Oluwaseun-O-Ajayi/enzymatic-kinetics-analyzer"
+ repository-code: "https://github.com/Oluwaseun-O-Ajayi/enzymatic-kinetics-analyzer"
+diff --git a/README.md b/README.md
+index 322ec62..72bd735 100644
+--- a/README.md
++++ b/README.md
+@@ -14,14 +14,17 @@ The package fits the standard models of steady-state enzyme kinetics and inhibit
+ |---|---|---|
+ | Michaelis-Menten | `fit_michaelis_menten` | Optional weights from measurement standard deviations |
+ | Dose-response (IC50) | `fit_dose_response` | Four-parameter logistic fitted on log10(IC50), so the IC50 interval is asymmetric; bottom and top can be fixed |
+-| Reversible inhibition | `fit_inhibition` | Competitive, uncompetitive and mixed (noncompetitive when alpha = 1), fitted globally to all substrate and inhibitor concentrations |
+-| Model comparison | `compare_inhibition_models` | Ranks models by small-sample AIC (AICc) and reports Akaike weights |
++| Reversible inhibition | `fit_inhibition` | Competitive, uncompetitive, noncompetitive and mixed, fitted globally to all substrate and inhibitor concentrations |
++| Model comparison | `compare_inhibition_models` | Ranks models by small-sample AIC (AICc), reports Akaike weights, and flags fits the data do not support |
++| Fit warnings | `inhibition_warnings`, `dose_response_warnings` | Parameters at a fitting bound or undetermined by the data, and designs that cannot separate the mechanisms |
+ | Batch fitting | `batch_michaelis_menten`, `batch_dose_response` | One row per group; dose-response fits carry plain-language warnings when the design does not support the estimate |
+ | Input | `read_replicate_table`, `read_compound_table` | Concentration-by-replicate tables and compound-by-concentration tables (headers such as `0.1` or `0.1_Rep2`) |
+ | Output | `plotting`, `report.write_pdf_report` | Figures and a multi-page PDF built with Matplotlib only |
+ 
+ Confidence intervals use Student's t distribution with n - p degrees of freedom. They are asymptotic intervals: when the data constrain a parameter poorly (for example, Km when no substrate concentration exceeds Km), they can be too narrow, and a better experimental design is the remedy.
+ 
++A global fit converges and prints a number for every parameter even when the experiment cannot determine it, so inhibition fits carry warnings in `FitResult.notes` and in the `note` column of the comparison table: a parameter driven to its fitting bound, a standard error larger than half the value, an interval that reaches zero, fewer than three nonzero inhibitor concentrations, or a Km or Ki above every tested concentration. Rows with zero substrate are excluded from inhibition fits by default, because every model predicts exactly zero there: they add no information about the parameters but would still count towards the degrees of freedom and make the intervals too narrow.
++
+ ## Installation
+ 
+ Requires Python 3.9 or later.
+@@ -48,7 +51,14 @@ ic = ek.fit_dose_response(reps["concentration"], reps["response"])
+ print(ic.derived["IC50"])  # value and asymmetric 95% interval
+ ```
+ 
+-Worked examples: `examples/michaelis_menten.py`, `examples/dose_response.py`, `examples/inhibition.py` and `examples/report.py`. Four reproducible case studies that check the package against known answers are described in [`examples/CASE_STUDIES.md`](examples/CASE_STUDIES.md). The bundled data are illustrative or simulated with known parameters (see `data/README.md`); they are not measurements of specific enzymes or compounds.
++Worked examples: `examples/michaelis_menten.py`, `examples/dose_response.py`, `examples/inhibition.py` and `examples/report.py`. Six reproducible case studies that check the package against known answers and against published measurements are described in [`examples/CASE_STUDIES.md`](examples/CASE_STUDIES.md).
++
++The bundled data are illustrative or simulated with known parameters (see `data/README.md`); they are not measurements of specific enzymes or compounds. Case studies 5 and 6 use two public experimental datasets that belong to GPL-licensed R packages and so are downloaded rather than redistributed:
++
++```bash
++pip install ".[realdata]"                   # pyreadr, needed to read one of the files
++python examples/fetch_public_data.py        # writes data/public/
++```
+ 
+ ## Testing
+ 
+@@ -57,7 +67,7 @@ pip install ".[test]"
+ python -m pytest
+ ```
+ 
+-The tests check exact recovery of parameters from noise-free data, that intervals use the t distribution, that 95% intervals for Km cover the true value close to 95% of the time in repeated simulated experiments, that replicates enter the fit, that the IC50 interval is symmetric on the log scale, fixed plateaus, the identification of the simulated inhibition mechanism, the input readers, and that all examples run. Tests run on Linux, macOS and Windows for every push.
++The tests check exact recovery of parameters from noise-free data, that intervals use the t distribution, that 95% intervals for Km cover the true value close to 95% of the time in repeated simulated experiments, that replicates enter the fit, that the IC50 interval is symmetric on the log scale, fixed plateaus, the identification of each simulated inhibition mechanism, the exclusion of zero-substrate rows, the warnings raised by collapsed fits and uninformative designs, the input readers, and that all examples run. Tests run on Linux, macOS and Windows for every push.
+ 
+ ## Contributing and support
+ 
+diff --git a/data/README.md b/data/README.md
+index 348a55f..fe29bf0 100644
+--- a/data/README.md
++++ b/data/README.md
+@@ -10,3 +10,16 @@ All files are illustrative values for demonstrating input formats and outputs. T
+ | `batch_ic50.csv` | one row per compound, one column per concentration | `read_compound_table` |
+ | `batch_ic50_with_reps.csv` | one row per compound, columns `concentration_RepN`; concentrations stop at 0.5, so some IC50 values lie outside the tested range | `read_compound_table` |
+ | `example_inhibition.csv` | `substrate, inhibitor, replicate, velocity`; simulated competitive inhibition with Vmax 12, Km 4, Ki 2.5 (see `examples/make_example_data.py`) | `pandas.read_csv`, then `compare_inhibition_models` |
++
++## Public experimental data
++
++`data/public/` is created by `python examples/fetch_public_data.py` and is not tracked by
++git. It holds two datasets used by case studies 5 and 6, downloaded from their sources
++rather than redistributed here, because they belong to GPL-licensed R packages while this
++package is MIT licensed.
++
++| File | Source | Contents |
++|---|---|---|
++| `puromycin.csv` | R `datasets` package (GPL-2 \| GPL-3), via the Rdatasets archive | 23 initial rates for a Puromycin-treated and an untreated enzyme preparation, at six substrate concentrations |
++| `vmkmki.csv` | R `nlstools` package (GPL-3), provided by INRA UMR1233 | Rates at five nonzero substrate and six inhibitor concentrations in duplicate, plus zero-substrate rows; the enzyme and the units are not named in the source documentation |
++
+diff --git a/enzyme_kinetics/__init__.py b/enzyme_kinetics/__init__.py
+index 9aa124c..6ef38fb 100644
+--- a/enzyme_kinetics/__init__.py
++++ b/enzyme_kinetics/__init__.py
+@@ -6,17 +6,20 @@ License: MIT
+ """
+ 
+ from .batch import batch_dose_response, batch_michaelis_menten, dose_response_warnings, summarize_replicates
+-from .fitting import (FitResult, compare_inhibition_models, fit_dose_response, fit_inhibition,
+-                      fit_michaelis_menten)
++from .fitting import (INHIBITION_MODELS, FitResult, compare_inhibition_models, fit_dose_response,
++                      fit_inhibition, fit_michaelis_menten, inhibition_warnings)
+ from .io import read_compound_table, read_replicate_table
+-from .models import competitive, four_parameter_logistic, michaelis_menten, mixed, uncompetitive
++from .models import (competitive, four_parameter_logistic, michaelis_menten, mixed,
++                     noncompetitive, uncompetitive)
+ 
+-__version__ = "2.0.1"
++__version__ = "2.1.0"
+ 
+ __all__ = [
+     "FitResult", "fit_michaelis_menten", "fit_dose_response", "fit_inhibition",
+-    "compare_inhibition_models", "batch_michaelis_menten", "batch_dose_response",
++    "compare_inhibition_models", "inhibition_warnings", "INHIBITION_MODELS",
++    "batch_michaelis_menten", "batch_dose_response",
+     "summarize_replicates", "dose_response_warnings", "read_replicate_table", "read_compound_table",
+-    "michaelis_menten", "four_parameter_logistic", "competitive", "uncompetitive", "mixed",
++    "michaelis_menten", "four_parameter_logistic", "competitive", "uncompetitive",
++    "noncompetitive", "mixed",
+     "__version__",
+ ]
+diff --git a/enzyme_kinetics/fitting.py b/enzyme_kinetics/fitting.py
+index 2c18fdf..1640a5d 100644
+--- a/enzyme_kinetics/fitting.py
++++ b/enzyme_kinetics/fitting.py
+@@ -36,6 +36,7 @@ class FitResult:
+     residuals: np.ndarray = field(repr=False)
+     n_params: int = 0
+     derived: Dict[str, Dict[str, float]] = field(default_factory=dict)
++    notes: List[str] = field(default_factory=list)
+ 
+     @property
+     def dof(self) -> int:
+@@ -136,42 +137,120 @@ def fit_dose_response(concentration, response, sigma=None, confidence=0.95,
+ _INHIBITION = {
+     "competitive": (models.competitive, ["Vmax", "Km", "Ki"]),
+     "uncompetitive": (models.uncompetitive, ["Vmax", "Km", "Ki"]),
++    "noncompetitive": (models.noncompetitive, ["Vmax", "Km", "Ki"]),
+     "mixed": (models.mixed, ["Vmax", "Km", "Ki", "alpha"]),
+ }
+ 
++INHIBITION_MODELS = ("competitive", "uncompetitive", "noncompetitive", "mixed")
+ 
+-def fit_inhibition(substrate, inhibitor, velocity, model="competitive", sigma=None, confidence=0.95) -> FitResult:
++_ALPHA_BOUNDS = (1e-3, 1e3)
++
++
++def inhibition_warnings(result: FitResult, substrate, inhibitor) -> List[str]:
++    """Plain-language warnings for inhibition fits that the data do not support.
++
++    A global fit converges and prints a number for every parameter even when the
++    experiment cannot determine it, so the warnings cover the three ways that happens:
++    a parameter driven to its fitting bound (the model has collapsed to a simpler one),
++    a parameter whose standard error is a large fraction of its value or whose interval
++    reaches zero (not determined by these data), and a design in which no concentration
++    exceeds the fitted constant (the curve has no information about the plateau).
++    """
++    s, i = np.asarray(substrate, float), np.asarray(inhibitor, float)
++    p, se, out = result.params, result.stderr, []
++
++    alpha = p.get("alpha")
++    if alpha is not None:
++        lo, hi = _ALPHA_BOUNDS
++        if alpha <= lo * 1.01 or alpha >= hi * 0.99:
++            out.append("alpha reached its fitting bound, so the mixed model has collapsed "
++                       "towards a simpler mechanism; report the simpler model instead")
++
++    for name in result.params:
++        value, error = p[name], se.get(name, np.nan)
++        if np.isnan(error) or value == 0:
++            continue
++        undetermined = error > 0.5 * abs(value) or result.ci_low[name] <= 0
++        if undetermined:
++            out.append(f"{name} is not determined by these data "
++                       f"(standard error is {100 * error / abs(value):.0f}% of the value)")
++
++    levels_i = np.unique(i[i > 0])
++    if len(levels_i) < 3:
++        out.append("fewer than three nonzero inhibitor concentrations; the mechanisms "
++                   "cannot be told apart reliably")
++    if "Km" in p and s.size and p["Km"] > s.max():
++        out.append("no substrate concentration exceeds the fitted Km")
++    if "Ki" in p and len(levels_i) and p["Ki"] > levels_i.max():
++        out.append("no inhibitor concentration exceeds the fitted Ki")
++    return out
++
++
++def fit_inhibition(substrate, inhibitor, velocity, model="competitive", sigma=None, confidence=0.95,
++                   drop_zero_substrate: bool = True) -> FitResult:
+     """Global fit of a reversible inhibition model to rates measured at several substrate
+-    and inhibitor concentrations ("competitive", "uncompetitive" or "mixed")."""
++    and inhibitor concentrations ("competitive", "uncompetitive", "noncompetitive" or "mixed").
++
++    Rows with zero substrate are dropped by default: every model predicts exactly zero
++    there, so they carry no information about the parameters while still counting towards
++    the degrees of freedom, which makes the residual variance, the confidence intervals and
++    AICc too small. Pass `drop_zero_substrate=False` to keep them.
++
++    The returned `FitResult.notes` lists the warnings from `inhibition_warnings`.
++    """
+     if model not in _INHIBITION:
+         raise ValueError(f"model must be one of {sorted(_INHIBITION)}")
+     s = np.asarray(substrate, dtype=float)
+     i = np.asarray(inhibitor, dtype=float)
+     v = np.asarray(velocity, dtype=float)
++    dropped = 0
++    if drop_zero_substrate and np.any(s <= 0):
++        keep = s > 0
++        dropped = int((~keep).sum())
++        s, i, v = s[keep], i[keep], v[keep]
++        if sigma is not None:
++            sigma = np.asarray(sigma, dtype=float)[keep]
+     func, names = _INHIBITION[model]
+     i_pos = i[i > 0]
+     p0 = {"Vmax": float(v.max()), "Km": float(np.median(s)),
+           "Ki": float(np.median(i_pos)) if len(i_pos) else 1.0, "alpha": 1.0}
+-    lower = [0, 0, 0, 1e-3][:len(names)]
+-    upper = [np.inf, np.inf, np.inf, 1e3][:len(names)]
+-    return _fit(lambda X, *p: func(X[0], X[1], *p), np.vstack([s, i]), v,
+-                [p0[n] for n in names], (lower, upper), names, model, confidence, sigma)
++    lower = [0, 0, 0, _ALPHA_BOUNDS[0]][:len(names)]
++    upper = [np.inf, np.inf, np.inf, _ALPHA_BOUNDS[1]][:len(names)]
++    res = _fit(lambda X, *p: func(X[0], X[1], *p), np.vstack([s, i]), v,
++               [p0[n] for n in names], (lower, upper), names, model, confidence, sigma)
++    if dropped:
++        res.notes.append(f"{dropped} row(s) with zero substrate were excluded from the fit")
++    res.notes.extend(inhibition_warnings(res, s, i))
++    return res
+ 
+ 
+ def compare_inhibition_models(substrate, inhibitor, velocity,
+-                              models_to_fit: Sequence[str] = ("competitive", "uncompetitive", "mixed"),
+-                              sigma=None) -> pd.DataFrame:
++                              models_to_fit: Sequence[str] = INHIBITION_MODELS,
++                              sigma=None, drop_zero_substrate: bool = True) -> pd.DataFrame:
+     """Fit several inhibition models and rank them by small-sample AIC (AICc).
+ 
+     Returns one row per model with its parameters, RSS, AICc, the difference from the best
+-    model and the Akaike weight. A difference below about 2 means the data do not
+-    distinguish the models."""
++    model, the Akaike weight and a `note` column holding the warnings for that fit. A
++    difference below about 2 means the data do not distinguish the models, and a model
++    whose note says a parameter is undetermined should not be reported even if it ranks
++    first. Rows excluded from every fit are reported once in `df.attrs["excluded_rows"]`.
++    """
+     rows: List[dict] = []
++    excluded = ""
+     for m in models_to_fit:
+-        r = fit_inhibition(substrate, inhibitor, velocity, m, sigma)
+-        rows.append({"model": m, **r.params, "rss": r.rss, "aicc": r.aicc})
++        r = fit_inhibition(substrate, inhibitor, velocity, m, sigma,
++                           drop_zero_substrate=drop_zero_substrate)
++        # The excluded rows are a property of the data, not of one model, so they are
++        # reported once in df.attrs rather than repeated in every row.
++        model_notes = [n for n in r.notes if "zero substrate" not in n]
++        excluded = next((n for n in r.notes if "zero substrate" in n), excluded)
++        rows.append({"model": m, **r.params, "rss": r.rss, "aicc": r.aicc,
++                     "note": "; ".join(model_notes)})
+     df = pd.DataFrame(rows)
+     df["delta_aicc"] = df["aicc"] - df["aicc"].min()
+     w = np.exp(-0.5 * df["delta_aicc"])
+     df["akaike_weight"] = w / w.sum()
+-    return df.sort_values("aicc").reset_index(drop=True)
++    cols = [c for c in df.columns if c != "note"] + ["note"]
++    ranked = df[cols].sort_values("aicc").reset_index(drop=True)
++    ranked.attrs["excluded_rows"] = excluded
++    return ranked
+diff --git a/enzyme_kinetics/models.py b/enzyme_kinetics/models.py
+index 672e9cf..29e2b56 100644
+--- a/enzyme_kinetics/models.py
++++ b/enzyme_kinetics/models.py
+@@ -33,6 +33,16 @@ def uncompetitive(s, i, vmax, km, ki):
+     return vmax * s / (km + s * (1.0 + i / ki))
+ 
+ 
++def noncompetitive(s, i, vmax, km, ki):
++    """Pure noncompetitive inhibition: v = Vmax [S] / ((Km + [S]) (1 + [I]/Ki)).
++
++    The inhibitor binds the free enzyme and the enzyme-substrate complex with the same
++    affinity, so Vmax falls while Km is unchanged. This is the mixed model with alpha = 1,
++    fitted as a three-parameter model in its own right."""
++    s, i = np.asarray(s, dtype=float), np.asarray(i, dtype=float)
++    return vmax * s / ((km + s) * (1.0 + i / ki))
++
++
+ def mixed(s, i, vmax, km, ki, alpha):
+     """Mixed inhibition: v = Vmax [S] / (Km (1 + [I]/Ki) + [S] (1 + [I]/(alpha Ki))).
+     alpha = 1 gives noncompetitive inhibition."""
+diff --git a/examples/CASE_STUDIES.md b/examples/CASE_STUDIES.md
+index 4e454ea..07d9c25 100644
+--- a/examples/CASE_STUDIES.md
++++ b/examples/CASE_STUDIES.md
+@@ -1,17 +1,23 @@
+ # Case studies
+ 
+-Four worked examples that check the package against known answers. Each runs on
+-data bundled with the repository or on simulations with a fixed seed, writes its
+-results to `examples/case_study_results/`, and can be reproduced with one command:
++Six worked examples that check the package against known answers and against
++published measurements. Each runs on data bundled with the repository, on
++simulations with a fixed seed, or on a public dataset that
++`examples/fetch_public_data.py` downloads, writes its results to
++`examples/case_study_results/`, and can be reproduced with one command:
+ 
+ ```bash
+ python examples/case_study_1_parameter_recovery.py
+ python examples/case_study_2_inhibition_mechanism.py
+ python examples/case_study_3_interval_coverage.py
+ python examples/case_study_4_dose_response_warnings.py
++
++python examples/fetch_public_data.py          # needed by cases 5 and 6
++python examples/case_study_5_public_inhibition.py
++python examples/case_study_6_puromycin.py
+ ```
+ 
+-The numbers below were produced with version 2.0.1. The simulated data sets and
++The numbers below were produced with version 2.1.0. The simulated data sets and
+ their true parameters are defined in `examples/make_example_data.py`.
+ 
+ | Case | Application | Input |
+@@ -20,6 +26,8 @@ their true parameters are defined in `examples/make_example_data.py`.
+ | 2 | Identifying an inhibition mechanism | `data/example_inhibition.csv` (simulated competitive inhibition) |
+ | 3 | Checking interval coverage at small sample sizes | 2,000 simulated experiments |
+ | 4 | Recognizing dose-response fits that need a second look | `data/batch_ic50_with_reps.csv` (3 compounds, triplicates) |
++| 5 | Choosing a mechanism from published measurements | `data/public/vmkmki.csv` (R `nlstools`, 72 rates) |
++| 6 | Parameters from published measurements, checked independently | `data/public/puromycin.csv` (R `datasets`, 23 rates) |
+ 
+ ## Case 1: Recovering known Michaelis-Menten parameters
+ 
+@@ -42,14 +50,17 @@ than hiding it, is how users learn what an interval promises.
+ does model comparison choose the mechanism that generated the data?
+ 
+ **Result.** The competitive model has the lowest AICc and an Akaike weight of
+-0.82. The mixed model follows (delta AICc 3.1, weight 0.18) and the uncompetitive
+-model is ruled out (delta AICc 234). The competitive fit returns Vmax 12.00, Km
++0.82. The mixed model follows (delta AICc 3.1, weight 0.18), while the
++noncompetitive (delta AICc 194) and uncompetitive (delta AICc 234) models are
++ruled out. The competitive fit returns Vmax 12.00, Km
+ 4.04 and Ki 2.59 (95% interval 2.40 to 2.79), against true values of 12, 4 and 2.5.
+ 
+ **What it shows.** The mixed model contains the competitive model as a limiting
+ case, so it fits almost as well. AICc penalizes its extra parameter, and the
+ weights express how strongly the data prefer one mechanism over another instead
+-of declaring a single winner.
++of declaring a single winner. The mixed fit also carries a warning that alpha
++reached its fitting bound, which is the signal to report the competitive fit
++rather than the mixed one.
+ 
+ ## Case 3: Interval coverage at small sample sizes
+ 
+@@ -86,3 +97,58 @@ can be reported as they stand?
+ each has a design problem that the interval alone does not reveal. The warnings
+ point to the specific fix: more concentrations around the IC50, finer spacing, or
+ a fixed plateau.
++
++## Case 5: A mechanism chosen from published inhibition measurements
++
++**Question.** On a dataset measured in another laboratory, which mechanism do the
++data support, and which of the fitted models should not be reported at all?
++
++**Input.** The `vmkmki` dataset of the R `nlstools` package, provided by INRA
++UMR1233: 72 rates at five nonzero substrate concentrations and six inhibitor
++concentrations, in duplicate, plus 12 rows at zero substrate. The source
++documentation does not name the enzyme or the units.
++
++**Result.** The 12 zero-substrate rows are excluded, leaving 60 measurements.
++
++| Model | Vmax | Km | Ki | delta AICc | Weight | Warning |
++|---|---|---|---|---|---|---|
++| uncompetitive | 21.75 | 28.07 | 71.98 | 0.00 | 0.77 | none |
++| mixed | 21.75 | 28.06 | 72011 | 2.39 | 0.23 | alpha at its bound; Ki and alpha undetermined |
++| noncompetitive | 20.59 | 22.78 | 101.4 | 15.99 | 0.00 | no inhibitor concentration exceeds the fitted Ki |
++| competitive | 18.06 | 15.21 | 22.28 | 86.24 | 0.00 | none |
++
++The uncompetitive fit gives Vmax 21.75 (20.74 to 22.76), Km 28.07 (24.40 to 31.74)
++and Ki 71.98 (61.43 to 82.53).
++
++**What it shows.** AICc alone would present the mixed model as a close second, at
++a delta of 2.4 and a weight of 0.23, which is the range usually read as "the data
++do not decide". Its parameters say otherwise: Ki is 72,011 with a standard error
++157 times the value, because alpha has been driven to its lower bound and the
++model has collapsed towards the uncompetitive one. The warnings catch this, and
++the report is the uncompetitive fit. The noncompetitive fit is the control for the
++addition made in version 2.1.0: it is a genuine candidate here and it loses on the
++evidence, rather than being absent from the comparison.
++
++## Case 6: Michaelis-Menten parameters from published measurements
++
++**Question.** On a classic experimental dataset, do the fitted parameters agree
++with an independent fit, and do the intervals separate the two treatments?
++
++**Input.** The `Puromycin` dataset of the R `datasets` package: initial rates for a
++Puromycin-treated and an untreated preparation of the same enzyme, at six substrate
++concentrations (12 and 11 measurements).
++
++**Result.**
++
++| Treatment | n | Vmax (95% CI) | Km (95% CI) | R-squared |
++|---|---|---|---|---|
++| treated | 12 | 212.7 (197.2 to 228.2) | 0.0641 (0.0457 to 0.0826) | 0.961 |
++| untreated | 11 | 160.3 (145.6 to 174.9) | 0.0477 (0.0301 to 0.0653) | 0.936 |
++
++The same model fitted on the log scale with a different optimiser agrees to within
++3 parts in a million, so the agreement is not the same code run twice.
++
++**What it shows.** The treatment raises Vmax, and the intervals for Vmax do not
++overlap. The intervals for Km overlap, so these data do not establish a difference
++in Km, which is the conclusion a reader should draw from the intervals rather than
++from the point estimates of 0.064 and 0.048.
+diff --git a/examples/case_study_5_public_inhibition.py b/examples/case_study_5_public_inhibition.py
+new file mode 100644
+index 0000000..dd55914
+--- /dev/null
++++ b/examples/case_study_5_public_inhibition.py
+@@ -0,0 +1,39 @@
++"""Case study 5: a mechanism chosen from real inhibition measurements.
++
++Question: on a published inhibition dataset, which mechanism do the data support,
++and which of the fitted models should not be reported at all?
++Input:  data/public/vmkmki.csv (R nlstools package; fetch it first with
++        `python examples/fetch_public_data.py`)
++Output: examples/case_study_results/case5_public_inhibition.csv
++"""
++
++import sys
++
++import pandas as pd
++from _case_study_common import RESULTS, ROOT
++from enzyme_kinetics import compare_inhibition_models, fit_inhibition
++
++path = ROOT / "data" / "public" / "vmkmki.csv"
++if not path.exists():
++    sys.exit("Run 'python examples/fetch_public_data.py' first (see that script for the sources).")
++
++data = pd.read_csv(path)
++s, i, v = data["S"], data["I"], data["v"]
++print(f"{len(data)} measurements, {data['S'].nunique()} substrate and "
++      f"{data['I'].nunique()} inhibitor concentrations")
++
++ranking = compare_inhibition_models(s, i, v)
++if ranking.attrs.get("excluded_rows"):
++    print(ranking.attrs["excluded_rows"])
++ranking.to_csv(RESULTS / "case5_public_inhibition.csv", index=False)
++print(ranking[["model", "Vmax", "Km", "Ki", "aicc", "delta_aicc", "akaike_weight"]]
++      .round(3).to_string(index=False))
++
++print("\nWarnings reported for each fit:")
++for _, row in ranking.iterrows():
++    print(f"  {row['model']}: {row['note'] or 'none'}")
++
++best = ranking.loc[0, "model"]
++fit = fit_inhibition(s, i, v, model=best)
++print(f"\nSelected model: {best}")
++print(fit.table().round(3).to_string(index=False))
+diff --git a/examples/case_study_6_puromycin.py b/examples/case_study_6_puromycin.py
+new file mode 100644
+index 0000000..a01ebb6
+--- /dev/null
++++ b/examples/case_study_6_puromycin.py
+@@ -0,0 +1,55 @@
++"""Case study 6: Michaelis-Menten parameters from real measurements.
++
++Question: on a classic experimental dataset, do the fitted parameters agree with an
++independent fit, and do the intervals separate the two treatments?
++Input:  data/public/puromycin.csv (R datasets package; fetch it first with
++        `python examples/fetch_public_data.py`)
++Output: examples/case_study_results/case6_puromycin.csv
++"""
++
++import sys
++
++import numpy as np
++import pandas as pd
++from scipy.optimize import least_squares
++
++from _case_study_common import RESULTS, ROOT
++from enzyme_kinetics import batch_michaelis_menten
++
++path = ROOT / "data" / "public" / "puromycin.csv"
++if not path.exists():
++    sys.exit("Run 'python examples/fetch_public_data.py' first (see that script for the sources).")
++
++data = pd.read_csv(path)
++fits = batch_michaelis_menten(data, group_by="state", substrate="conc", velocity="rate")
++
++# Independent check: the same model fitted on the log scale with a different optimiser,
++# so agreement is not simply the same code run twice.
++checks = []
++for state, group in data.groupby("state"):
++    x, y = group["conc"].to_numpy(float), group["rate"].to_numpy(float)
++    solution = least_squares(lambda t: np.exp(t[0]) * x / (np.exp(t[1]) + x) - y,
++                             np.log([y.max(), np.median(x)]), xtol=1e-15, ftol=1e-15)
++    vmax, km = np.exp(solution.x)
++    checks.append({"state": state, "Vmax_independent": vmax, "Km_independent": km})
++
++table = fits.merge(pd.DataFrame(checks), on="state")
++table["Vmax_rel_diff"] = abs(table["Vmax"] - table["Vmax_independent"]) / table["Vmax"]
++table["Km_rel_diff"] = abs(table["Km"] - table["Km_independent"]) / table["Km"]
++table.to_csv(RESULTS / "case6_puromycin.csv", index=False)
++
++print(table[["state", "n", "Vmax", "Vmax_ci_low", "Vmax_ci_high",
++             "Km", "Km_ci_low", "Km_ci_high", "r_squared"]].round(4).to_string(index=False))
++print(f"\nLargest relative difference from the independent fit: "
++      f"{max(table['Vmax_rel_diff'].max(), table['Km_rel_diff'].max()):.2e}")
++
++treated = table.set_index("state").loc["treated"]
++untreated = table.set_index("state").loc["untreated"]
++print("\nVmax intervals overlap:" if treated["Vmax_ci_low"] <= untreated["Vmax_ci_high"]
++      else "\nVmax intervals do not overlap:",
++      f"treated {treated['Vmax_ci_low']:.1f} to {treated['Vmax_ci_high']:.1f}, "
++      f"untreated {untreated['Vmax_ci_low']:.1f} to {untreated['Vmax_ci_high']:.1f}")
++print("Km intervals overlap:" if treated["Km_ci_low"] <= untreated["Km_ci_high"]
++      else "Km intervals do not overlap:",
++      f"treated {treated['Km_ci_low']:.4f} to {treated['Km_ci_high']:.4f}, "
++      f"untreated {untreated['Km_ci_low']:.4f} to {untreated['Km_ci_high']:.4f}")
+diff --git a/examples/case_study_results/case2_competitive_fit.csv b/examples/case_study_results/case2_competitive_fit.csv
+index b3823f4..04a2d32 100644
+--- a/examples/case_study_results/case2_competitive_fit.csv
++++ b/examples/case_study_results/case2_competitive_fit.csv
+@@ -1,4 +1,4 @@
+ parameter,value,stderr,ci_low,ci_high,true
+-Vmax,12.002678193607776,0.07217278965029947,11.858963808989177,12.146392578226376,12.0
+-Km,4.037422895211363,0.10657706223795786,3.8252008515824483,4.249644938840278,4.0
+-Ki,2.594994157792145,0.10036703903187875,2.395137850167799,2.794850465416491,2.5
++Vmax,12.002678187918253,0.07217278828158741,11.858963806025107,12.146392569811399,12.0
++Km,4.037422877277228,0.106577062000491,3.82520083412117,4.249644920433286,4.0
++Ki,2.5949941407629153,0.10036704152137879,2.3951378281813414,2.7948504533444893,2.5
+diff --git a/examples/case_study_results/case2_model_comparison.csv b/examples/case_study_results/case2_model_comparison.csv
+index 706c5aa..850053e 100644
+--- a/examples/case_study_results/case2_model_comparison.csv
++++ b/examples/case_study_results/case2_model_comparison.csv
+@@ -1,4 +1,5 @@
+-model,Vmax,Km,Ki,rss,aicc,alpha,delta_aicc,akaike_weight
+-competitive,12.002678193607776,4.037422895211363,2.594994157792145,2.9856415653667225,-254.5236251588518,,0.0,0.8244787323303554
+-mixed,12.01170385434113,4.049242706122874,2.6118953406500673,3.0162699836283413,-251.42964290250436,999.9999999999995,3.093982256347431,0.1755212676696446
+-uncompetitive,13.60283650477129,8.292711325404134,15.822521282360988,55.508829116230125,-20.705430138551602,,233.81819502030018,1.3906041605725027e-51
++model,Vmax,Km,Ki,rss,aicc,alpha,delta_aicc,akaike_weight,note
++competitive,12.002678187918253,4.037422877277228,2.5949941407629153,2.9856415653667048,-254.5236251588523,,0.0,0.8244787323303925,
++mixed,12.011703860379559,4.049242725904405,2.611895359431937,3.0162699836283418,-251.42964290250436,999.9999999999994,3.0939822563479424,0.17552126766960757,"alpha reached its fitting bound, so the mixed model has collapsed towards a simpler mechanism; report the simpler model instead; alpha is not determined by these data (standard error is 593% of the value)"
++noncompetitive,13.475897130421329,7.178266763871167,17.547586600891773,33.94876428664139,-60.04060101616055,,194.48302414269176,4.83868502834617e-43,no inhibitor concentration exceeds the fitted Ki
++uncompetitive,13.602836514202291,8.292711331870015,15.822521237537178,55.50882911623141,-20.705430138549747,,233.81819502030254,1.390604160570925e-51,no inhibitor concentration exceeds the fitted Ki
+diff --git a/examples/case_study_results/case5_public_inhibition.csv b/examples/case_study_results/case5_public_inhibition.csv
+new file mode 100644
+index 0000000..d5d7856
+--- /dev/null
++++ b/examples/case_study_results/case5_public_inhibition.csv
+@@ -0,0 +1,5 @@
++model,Vmax,Km,Ki,rss,aicc,alpha,delta_aicc,akaike_weight,note
++uncompetitive,21.75397717297724,28.070912515138737,71.9780464323136,42.10521505098336,-12.523104648351978,,0.0,0.7675532618849087,
++mixed,21.75225330028268,28.062254446675635,72011.42874003186,42.11046399028134,-10.131786983651121,0.0010000000000003754,2.391317664700857,0.2321883837964039,"alpha reached its fitting bound, so the mixed model has collapsed towards a simpler mechanism; report the simpler model instead; Ki is not determined by these data (standard error is 15772% of the value); alpha is not determined by these data (standard error is 15779% of the value); no inhibitor concentration exceeds the fitted Ki"
++noncompetitive,20.58665291953312,22.77857704904923,101.35611835455066,54.966613776924326,3.470157714875157,,15.993262363227135,0.00025835431868745026,no inhibitor concentration exceeds the fitted Ki
++competitive,18.055781642774278,15.214583947071432,22.282007299182254,177.2529347289448,73.72126233069216,,86.24436697904413,1.4367532378967622e-19,
+diff --git a/examples/case_study_results/case6_puromycin.csv b/examples/case_study_results/case6_puromycin.csv
+new file mode 100644
+index 0000000..689356a
+--- /dev/null
++++ b/examples/case_study_results/case6_puromycin.csv
+@@ -0,0 +1,3 @@
++state,Vmax,Vmax_ci_low,Vmax_ci_high,Km,Km_ci_low,Km_ci_high,n,r_squared,note,Vmax_independent,Km_independent,Vmax_rel_diff,Km_rel_diff
++treated,212.68385900319106,197.20461798156822,228.1631000248139,0.0641214621747909,0.04567031125175529,0.0825726130978265,12,0.9612608301385387,,212.6837428417862,0.06412128122096934,5.461693492194736e-07,2.8220476485494524e-06
++untreated,160.28012370205428,145.62077711273363,174.93947029137493,0.04770830442031025,0.030104441068244215,0.06531216777237629,11,0.9355724344404202,,160.28004650977036,0.047708185007085346,4.816085871532051e-07,2.5029861437427126e-06
+diff --git a/examples/fetch_public_data.py b/examples/fetch_public_data.py
+new file mode 100644
+index 0000000..5591c76
+--- /dev/null
++++ b/examples/fetch_public_data.py
+@@ -0,0 +1,75 @@
++"""Download the two public experimental datasets used by case studies 5 and 6.
++
++The files are not redistributed with this package: they belong to GPL-licensed R
++packages, while this package is MIT licensed, so they are fetched from their sources
++into `data/public/` (which is not tracked by git).
++
++    Puromycin   R `datasets` package (GPL-2 | GPL-3), via the Rdatasets archive.
++                Initial reaction rates of a Puromycin-treated and an untreated enzyme
++                preparation; 23 measurements at six substrate concentrations.
++    vmkmki      R `nlstools` package (GPL-3), provided by INRA UMR1233 and distributed
++                with that package. Rates at five nonzero substrate concentrations and
++                six inhibitor concentrations, in duplicate, plus zero-substrate rows.
++                The package documentation does not name the enzyme or the units.
++
++Run:
++
++    python examples/fetch_public_data.py
++
++Reading `vmkmki` needs pyreadr, because the file is an R binary:
++
++    pip install ".[realdata]"
++"""
++
++import sys
++import urllib.error
++import urllib.request
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++PUBLIC = ROOT / "data" / "public"
++
++PUROMYCIN_URL = ("https://raw.githubusercontent.com/vincentarelbundock/Rdatasets/master/"
++                 "csv/datasets/Puromycin.csv")
++VMKMKI_URL = "https://raw.githubusercontent.com/cran/nlstools/master/data/vmkmki.rda"
++
++
++def _download(url: str, target: Path) -> bool:
++    if target.exists():
++        print(f"already present: {target.relative_to(ROOT)}")
++        return True
++    try:
++        with urllib.request.urlopen(url, timeout=60) as response:
++            target.write_bytes(response.read())
++    except (urllib.error.URLError, TimeoutError, OSError) as exc:
++        print(f"could not download {url}: {exc}")
++        return False
++    print(f"written: {target.relative_to(ROOT)}")
++    return True
++
++
++def main() -> int:
++    PUBLIC.mkdir(parents=True, exist_ok=True)
++    ok = _download(PUROMYCIN_URL, PUBLIC / "puromycin.csv")
++
++    rda = PUBLIC / "vmkmki.rda"
++    csv = PUBLIC / "vmkmki.csv"
++    if not csv.exists():
++        if _download(VMKMKI_URL, rda):
++            try:
++                import pyreadr
++            except ImportError:
++                print("pyreadr is not installed, so vmkmki.rda was not converted to CSV.\n"
++                      'Install it with: pip install ".[realdata]"')
++                return 1
++            pyreadr.read_r(str(rda))["vmkmki"].to_csv(csv, index=False)
++            print(f"written: {csv.relative_to(ROOT)}")
++        else:
++            ok = False
++    else:
++        print(f"already present: {csv.relative_to(ROOT)}")
++    return 0 if ok else 1
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/paper/paper.md b/paper/paper.md
+index a7bb142..c58bc5c 100644
+--- a/paper/paper.md
++++ b/paper/paper.md
+@@ -35,17 +35,17 @@ Enzymatic Kinetics Analyzer was built as a Python package rather than as a contr
+ 
+ The package separates models (`models`), fitting (`fitting`), input conversion (`io`), batch processing (`batch`) and output (`plotting`, `report`). Every fit returns a `FitResult` with parameters, standard errors from the scaled covariance matrix, Student's t confidence intervals with n - p degrees of freedom, the residual sum of squares, R-squared and the small-sample Akaike information criterion (AICc) [@Hurvich1989].
+ 
+-Three design choices address the problems above. Replicates are fitted as individual points, and the readers convert common spreadsheet layouts to a long format that makes this the default. The four-parameter logistic model is fitted on log10(IC50), so the IC50 interval is symmetric on the logarithmic scale and never includes zero; the plateaus can be fixed, for example at 0 and 100 for percent activity. Competitive, uncompetitive and mixed inhibition are fitted globally to all substrate and inhibitor concentrations and ranked by AICc with Akaike weights, so that the evidence for a mechanism is reported rather than assumed. Batch dose-response fits add plain-language warnings when an IC50 lies outside the tested range, when fewer than two concentrations lie on one side of it, or when a plateau is extrapolated beyond the data.
++Three design choices address the problems above. Replicates are fitted as individual points, and the readers convert common spreadsheet layouts to a long format that makes this the default. The four-parameter logistic model is fitted on log10(IC50), so the IC50 interval is symmetric on the logarithmic scale and never includes zero; the plateaus can be fixed, for example at 0 and 100 for percent activity. Competitive, uncompetitive, noncompetitive and mixed inhibition are fitted globally to all substrate and inhibitor concentrations and ranked by AICc with Akaike weights, so that the evidence for a mechanism is reported rather than assumed. Because a global fit converges and prints a number for every parameter even when the experiment cannot determine it, each inhibition fit also carries warnings: a parameter driven to its fitting bound, a standard error larger than half the value, an interval reaching zero, fewer than three nonzero inhibitor concentrations, or a constant larger than every tested concentration. Rows with zero substrate, where every model predicts exactly zero, are excluded by default so that they do not narrow the intervals. Batch dose-response fits add plain-language warnings when an IC50 lies outside the tested range, when fewer than two concentrations lie on one side of it, or when a plateau is extrapolated beyond the data.
+ 
+ The intervals are asymptotic and can still be too narrow when an experiment does not constrain a parameter, for example Km when no substrate concentration exceeds it; the documentation states this. Integrated rate equations and progress-curve fitting are outside the current scope.
+ 
+ ![(a) Global fit of the competitive-inhibition model to the simulated example data set (true Ki = 2.5). (b) Coverage of nominal 95% confidence intervals for Km in 1,000 simulated experiments per design, using the normal distribution as in version 1 of the package or Student's t distribution as in version 2. The figure is regenerated by `paper/make_figure.py`.\label{fig:coverage}](figure.png)
+ 
+-The test suite checks exact parameter recovery from noise-free data, the t-based interval construction, the coverage of Km intervals in repeated simulated experiments (\autoref{fig:coverage}), the use of replicates in the fit, the log-scale symmetry of IC50 intervals, fixed plateaus, identification of the simulated inhibition mechanism, the data readers, and that all examples run. Continuous integration runs the tests on Linux, macOS and Windows.
++The test suite checks exact parameter recovery from noise-free data, the t-based interval construction, the coverage of Km intervals in repeated simulated experiments (\autoref{fig:coverage}), the use of replicates in the fit, the log-scale symmetry of IC50 intervals, fixed plateaus, identification of each simulated inhibition mechanism, the exclusion of zero-substrate rows, the warnings raised by collapsed fits and uninformative designs, the data readers, and that all examples run. Continuous integration runs the tests on Linux, macOS and Windows.
+ 
+ # Research impact statement
+ 
+-The package gives laboratories and courses a tested, open Python route from raw rates to kinetic parameters with correctly sized uncertainties, and makes the choice between inhibition mechanisms explicit. \autoref{fig:coverage}b shows why this matters at typical sample sizes: with six to eight substrate concentrations, normal-distribution intervals covered the true Km in fewer than 90% of simulated experiments, against a nominal 95%. Four reproducible case studies (`examples/CASE_STUDIES.md`) check parameter recovery, mechanism identification, interval coverage and dose-response diagnostics against known answers.
++The package gives laboratories and courses a tested, open Python route from raw rates to kinetic parameters with correctly sized uncertainties, and makes the choice between inhibition mechanisms explicit. \autoref{fig:coverage}b shows why this matters at typical sample sizes: with six to eight substrate concentrations, normal-distribution intervals covered the true Km in fewer than 90% of simulated experiments, against a nominal 95%. Six reproducible case studies (`examples/CASE_STUDIES.md`) check parameter recovery, mechanism identification, interval coverage and dose-response diagnostics against known answers, and reproduce kinetic parameters and a mechanism from two published datasets.
+ 
+ # AI usage disclosure
+ 
+diff --git a/pyproject.toml b/pyproject.toml
+index aa09bfc..56e4066 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
+ 
+ [project]
+ name = "enzymatic-kinetics-analyzer"
+-version = "2.0.1"
++version = "2.1.0"
+ description = "Michaelis-Menten, dose-response and inhibition-model fitting with t-based confidence intervals, replicate-aware batch processing and model comparison"
+ readme = "README.md"
+ license = { text = "MIT" }
+@@ -22,6 +22,7 @@ classifiers = [
+ 
+ [project.optional-dependencies]
+ test = ["pytest>=7"]
++realdata = ["pyreadr>=0.5"]
+ 
+ [project.urls]
+ Homepage = "https://github.com/Oluwaseun-O-Ajayi/enzymatic-kinetics-analyzer"
+diff --git a/tests/test_kinetics.py b/tests/test_kinetics.py
+index 6ba5d7c..e0a50e7 100644
+--- a/tests/test_kinetics.py
++++ b/tests/test_kinetics.py
+@@ -84,13 +84,14 @@ def test_dose_response_rejects_zero_concentration():
+         ek.fit_dose_response([0, 1, 2, 3, 4], [100, 80, 50, 20, 5])
+ 
+ 
+-@pytest.mark.parametrize("truth", ["competitive", "uncompetitive"])
++@pytest.mark.parametrize("truth", ["competitive", "uncompetitive", "noncompetitive"])
+ def test_model_comparison_identifies_the_simulated_mechanism(truth):
+     rng = np.random.default_rng(4)
+     s = np.tile(S, 4)
+     i = np.repeat([0.0, 2.0, 5.0, 10.0], S.size)
+     v = getattr(ek, truth)(s, i, 12.0, 4.0, 2.5) * (1 + rng.normal(0, 0.02, s.size))
+-    ranking = ek.compare_inhibition_models(s, i, v, models_to_fit=("competitive", "uncompetitive"))
++    ranking = ek.compare_inhibition_models(
++        s, i, v, models_to_fit=("competitive", "uncompetitive", "noncompetitive"))
+     assert ranking.loc[0, "model"] == truth
+     assert ranking["akaike_weight"].sum() == pytest.approx(1.0)
+     fit = ek.fit_inhibition(s, i, v, truth)
+@@ -100,8 +101,68 @@ def test_model_comparison_identifies_the_simulated_mechanism(truth):
+ def test_mixed_model_reduces_to_noncompetitive_when_alpha_is_one():
+     s, i = np.array([1.0, 4.0]), np.array([2.0, 2.0])
+     v_mixed = ek.mixed(s, i, 12.0, 4.0, 2.0, 1.0)
+-    v_noncomp = 12.0 * s / ((4.0 + s) * (1 + i / 2.0))
++    v_noncomp = ek.noncompetitive(s, i, 12.0, 4.0, 2.0)
+     np.testing.assert_allclose(v_mixed, v_noncomp)
++    np.testing.assert_allclose(v_noncomp, 12.0 * s / ((4.0 + s) * (1 + i / 2.0)))
++
++
++def _inhibition_grid(mechanism, noise=0.02, seed=5):
++    """Rates on a four-by-four grid of substrate and inhibitor concentrations."""
++    rng = np.random.default_rng(seed)
++    s = np.tile(S, 4)
++    i = np.repeat([0.0, 2.0, 5.0, 10.0], S.size)
++    v = getattr(ek, mechanism)(s, i, 12.0, 4.0, 2.5) * (1 + rng.normal(0, noise, s.size))
++    return s, i, v
++
++
++def test_rows_with_zero_substrate_are_excluded_by_default():
++    """Every model predicts v = 0 at zero substrate, so those rows add no information
++    about the parameters but would still count towards the degrees of freedom."""
++    s, i, v = _inhibition_grid("competitive")
++    s_padded = np.concatenate([s, np.zeros(8)])
++    i_padded = np.concatenate([i, np.linspace(0, 10, 8)])
++    v_padded = np.concatenate([v, np.zeros(8)])
++
++    fit = ek.fit_inhibition(s_padded, i_padded, v_padded, "competitive")
++    assert fit.n == s.size
++    assert any("zero substrate" in note for note in fit.notes)
++
++    kept = ek.fit_inhibition(s_padded, i_padded, v_padded, "competitive", drop_zero_substrate=False)
++    assert kept.n == s_padded.size
++    assert not any("zero substrate" in note for note in kept.notes)
++    # The extra exact zeros shrink the residual variance, so the interval is too narrow.
++    width = fit.ci_high["Ki"] - fit.ci_low["Ki"]
++    assert kept.ci_high["Ki"] - kept.ci_low["Ki"] < width
++
++
++def test_mixed_fit_on_uncompetitive_data_is_flagged():
++    """The mixed model contains the simpler mechanisms as limiting cases, so on data
++    generated by one of them it converges with a parameter at its bound."""
++    s, i, v = _inhibition_grid("uncompetitive")
++    fit = ek.fit_inhibition(s, i, v, "mixed")
++    assert fit.notes, "a collapsed mixed fit should carry at least one warning"
++    assert any("alpha" in note or "Ki is not determined" in note for note in fit.notes)
++
++    ranking = ek.compare_inhibition_models(s, i, v)
++    assert ranking.loc[0, "model"] == "uncompetitive"
++    assert ranking.loc[0, "note"] == ""
++    assert ranking.set_index("model").loc["mixed", "note"] != ""
++
++
++def test_warnings_report_an_uninformative_design():
++    """With one inhibitor concentration the mechanisms cannot be separated, and a Ki
++    above every tested concentration is an extrapolation."""
++    s = np.tile(S, 2)
++    i = np.repeat([0.0, 0.5], S.size)
++    v = ek.competitive(s, i, 12.0, 4.0, 400.0)
++    notes = ek.inhibition_warnings(ek.fit_inhibition(s, i, v, "competitive"), s, i)
++    assert any("fewer than three nonzero inhibitor" in note for note in notes)
++    assert any("no inhibitor concentration exceeds" in note for note in notes)
++
++
++def test_clean_fit_has_no_warnings():
++    s, i, v = _inhibition_grid("competitive")
++    assert ek.fit_inhibition(s, i, v, "competitive").notes == []
+ 
+ 
+ def test_readers_produce_long_format():
+@@ -128,8 +189,15 @@ def test_examples_run(script, tmp_path):
+     assert proc.returncode == 0, proc.stderr[-2000:]
+ 
+ 
++PUBLIC_DATA = {"case_study_5_public_inhibition.py": "vmkmki.csv",
++               "case_study_6_puromycin.py": "puromycin.csv"}
++
++
+ @pytest.mark.parametrize("script", sorted(p.name for p in (ROOT / "examples").glob("case_study_*.py")))
+ def test_case_studies_run(script, tmp_path):
++    needed = PUBLIC_DATA.get(script)
++    if needed and not (ROOT / "data" / "public" / needed).exists():
++        pytest.skip(f"{needed} not downloaded; run examples/fetch_public_data.py")
+     env = dict(os.environ, MPLBACKEND="Agg")
+     proc = subprocess.run([sys.executable, str(ROOT / "examples" / script)], cwd=tmp_path, env=env,
+                           capture_output=True, text=True, timeout=300)
+-- 
+2.43.0
+

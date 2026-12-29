@@ -33,6 +33,16 @@ def uncompetitive(s, i, vmax, km, ki):
     return vmax * s / (km + s * (1.0 + i / ki))
 
 
+def noncompetitive(s, i, vmax, km, ki):
+    """Pure noncompetitive inhibition: v = Vmax [S] / ((Km + [S]) (1 + [I]/Ki)).
+
+    The inhibitor binds the free enzyme and the enzyme-substrate complex with the same
+    affinity, so Vmax falls while Km is unchanged. This is the mixed model with alpha = 1,
+    fitted as a three-parameter model in its own right."""
+    s, i = np.asarray(s, dtype=float), np.asarray(i, dtype=float)
+    return vmax * s / ((km + s) * (1.0 + i / ki))
+
+
 def mixed(s, i, vmax, km, ki, alpha):
     """Mixed inhibition: v = Vmax [S] / (Km (1 + [I]/Ki) + [S] (1 + [I]/(alpha Ki))).
     alpha = 1 gives noncompetitive inhibition."""

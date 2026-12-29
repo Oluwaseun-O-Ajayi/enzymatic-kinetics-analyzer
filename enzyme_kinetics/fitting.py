@@ -36,6 +36,7 @@ class FitResult:
     residuals: np.ndarray = field(repr=False)
     n_params: int = 0
     derived: Dict[str, Dict[str, float]] = field(default_factory=dict)
+    notes: List[str] = field(default_factory=list)
 
     @property
     def dof(self) -> int:
@@ -136,42 +137,120 @@ def fit_dose_response(concentration, response, sigma=None, confidence=0.95,
 _INHIBITION = {
     "competitive": (models.competitive, ["Vmax", "Km", "Ki"]),
     "uncompetitive": (models.uncompetitive, ["Vmax", "Km", "Ki"]),
+    "noncompetitive": (models.noncompetitive, ["Vmax", "Km", "Ki"]),
     "mixed": (models.mixed, ["Vmax", "Km", "Ki", "alpha"]),
 }
 
+INHIBITION_MODELS = ("competitive", "uncompetitive", "noncompetitive", "mixed")
 
-def fit_inhibition(substrate, inhibitor, velocity, model="competitive", sigma=None, confidence=0.95) -> FitResult:
+_ALPHA_BOUNDS = (1e-3, 1e3)
+
+
+def inhibition_warnings(result: FitResult, substrate, inhibitor) -> List[str]:
+    """Plain-language warnings for inhibition fits that the data do not support.
+
+    A global fit converges and prints a number for every parameter even when the
+    experiment cannot determine it, so the warnings cover the three ways that happens:
+    a parameter driven to its fitting bound (the model has collapsed to a simpler one),
+    a parameter whose standard error is a large fraction of its value or whose interval
+    reaches zero (not determined by these data), and a design in which no concentration
+    exceeds the fitted constant (the curve has no information about the plateau).
+    """
+    s, i = np.asarray(substrate, float), np.asarray(inhibitor, float)
+    p, se, out = result.params, result.stderr, []
+
+    alpha = p.get("alpha")
+    if alpha is not None:
+        lo, hi = _ALPHA_BOUNDS
+        if alpha <= lo * 1.01 or alpha >= hi * 0.99:
+            out.append("alpha reached its fitting bound, so the mixed model has collapsed "
+                       "towards a simpler mechanism; report the simpler model instead")
+
+    for name in result.params:
+        value, error = p[name], se.get(name, np.nan)
+        if np.isnan(error) or value == 0:
+            continue
+        undetermined = error > 0.5 * abs(value) or result.ci_low[name] <= 0
+        if undetermined:
+            out.append(f"{name} is not determined by these data "
+                       f"(standard error is {100 * error / abs(value):.0f}% of the value)")
+
+    levels_i = np.unique(i[i > 0])
+    if len(levels_i) < 3:
+        out.append("fewer than three nonzero inhibitor concentrations; the mechanisms "
+                   "cannot be told apart reliably")
+    if "Km" in p and s.size and p["Km"] > s.max():
+        out.append("no substrate concentration exceeds the fitted Km")
+    if "Ki" in p and len(levels_i) and p["Ki"] > levels_i.max():
+        out.append("no inhibitor concentration exceeds the fitted Ki")
+    return out
+
+
+def fit_inhibition(substrate, inhibitor, velocity, model="competitive", sigma=None, confidence=0.95,
+                   drop_zero_substrate: bool = True) -> FitResult:
     """Global fit of a reversible inhibition model to rates measured at several substrate
-    and inhibitor concentrations ("competitive", "uncompetitive" or "mixed")."""
+    and inhibitor concentrations ("competitive", "uncompetitive", "noncompetitive" or "mixed").
+
+    Rows with zero substrate are dropped by default: every model predicts exactly zero
+    there, so they carry no information about the parameters while still counting towards
+    the degrees of freedom, which makes the residual variance, the confidence intervals and
+    AICc too small. Pass `drop_zero_substrate=False` to keep them.
+
+    The returned `FitResult.notes` lists the warnings from `inhibition_warnings`.
+    """
     if model not in _INHIBITION:
         raise ValueError(f"model must be one of {sorted(_INHIBITION)}")
     s = np.asarray(substrate, dtype=float)
     i = np.asarray(inhibitor, dtype=float)
     v = np.asarray(velocity, dtype=float)
+    dropped = 0
+    if drop_zero_substrate and np.any(s <= 0):
+        keep = s > 0
+        dropped = int((~keep).sum())
+        s, i, v = s[keep], i[keep], v[keep]
+        if sigma is not None:
+            sigma = np.asarray(sigma, dtype=float)[keep]
     func, names = _INHIBITION[model]
     i_pos = i[i > 0]
     p0 = {"Vmax": float(v.max()), "Km": float(np.median(s)),
           "Ki": float(np.median(i_pos)) if len(i_pos) else 1.0, "alpha": 1.0}
-    lower = [0, 0, 0, 1e-3][:len(names)]
-    upper = [np.inf, np.inf, np.inf, 1e3][:len(names)]
-    return _fit(lambda X, *p: func(X[0], X[1], *p), np.vstack([s, i]), v,
-                [p0[n] for n in names], (lower, upper), names, model, confidence, sigma)
+    lower = [0, 0, 0, _ALPHA_BOUNDS[0]][:len(names)]
+    upper = [np.inf, np.inf, np.inf, _ALPHA_BOUNDS[1]][:len(names)]
+    res = _fit(lambda X, *p: func(X[0], X[1], *p), np.vstack([s, i]), v,
+               [p0[n] for n in names], (lower, upper), names, model, confidence, sigma)
+    if dropped:
+        res.notes.append(f"{dropped} row(s) with zero substrate were excluded from the fit")
+    res.notes.extend(inhibition_warnings(res, s, i))
+    return res
 
 
 def compare_inhibition_models(substrate, inhibitor, velocity,
-                              models_to_fit: Sequence[str] = ("competitive", "uncompetitive", "mixed"),
-                              sigma=None) -> pd.DataFrame:
+                              models_to_fit: Sequence[str] = INHIBITION_MODELS,
+                              sigma=None, drop_zero_substrate: bool = True) -> pd.DataFrame:
     """Fit several inhibition models and rank them by small-sample AIC (AICc).
 
     Returns one row per model with its parameters, RSS, AICc, the difference from the best
-    model and the Akaike weight. A difference below about 2 means the data do not
-    distinguish the models."""
+    model, the Akaike weight and a `note` column holding the warnings for that fit. A
+    difference below about 2 means the data do not distinguish the models, and a model
+    whose note says a parameter is undetermined should not be reported even if it ranks
+    first. Rows excluded from every fit are reported once in `df.attrs["excluded_rows"]`.
+    """
     rows: List[dict] = []
+    excluded = ""
     for m in models_to_fit:
-        r = fit_inhibition(substrate, inhibitor, velocity, m, sigma)
-        rows.append({"model": m, **r.params, "rss": r.rss, "aicc": r.aicc})
+        r = fit_inhibition(substrate, inhibitor, velocity, m, sigma,
+                           drop_zero_substrate=drop_zero_substrate)
+        # The excluded rows are a property of the data, not of one model, so they are
+        # reported once in df.attrs rather than repeated in every row.
+        model_notes = [n for n in r.notes if "zero substrate" not in n]
+        excluded = next((n for n in r.notes if "zero substrate" in n), excluded)
+        rows.append({"model": m, **r.params, "rss": r.rss, "aicc": r.aicc,
+                     "note": "; ".join(model_notes)})
     df = pd.DataFrame(rows)
     df["delta_aicc"] = df["aicc"] - df["aicc"].min()
     w = np.exp(-0.5 * df["delta_aicc"])
     df["akaike_weight"] = w / w.sum()
-    return df.sort_values("aicc").reset_index(drop=True)
+    cols = [c for c in df.columns if c != "note"] + ["note"]
+    ranked = df[cols].sort_values("aicc").reset_index(drop=True)
+    ranked.attrs["excluded_rows"] = excluded
+    return ranked
